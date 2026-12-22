@@ -1,0 +1,380 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>TC377 蓝牙遥控</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; min-height: 100dvh; display: grid; place-items: center;
+    background: #0b1220; color: #e2e8f0;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  main { width: calc(100vw - 32px); max-width: 440px; padding: 24px 0 32px; }
+  h1 { margin: 0 0 18px; text-align: center; font-size: 22px; }
+  .row { display: flex; align-items: center; gap: 10px; }
+  button {
+    font: inherit; border: 0; cursor: pointer; padding: 0;
+    touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+  }
+  #connect {
+    flex: 0 0 auto; height: 44px; padding: 0 18px; border-radius: 12px;
+    background: #2563eb; color: #fff; font-weight: 700;
+  }
+  #connect:disabled { opacity: .55; cursor: default; }
+  #status {
+    flex: 1; min-width: 0; color: #94a3b8; font-size: 14px;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  #status.ok { color: #4ade80; }
+  #speedRow { margin: 18px 0; display: flex; align-items: center; gap: 12px; color: #cbd5e1; font-size: 15px; }
+  #speed { flex: 1; accent-color: #38bdf8; }
+  #speedValue { width: 44px; text-align: right; font-variant-numeric: tabular-nums; }
+  #cmdBox {
+    margin: 0 0 16px; padding: 10px 12px; border: 1px solid #334155;
+    border-radius: 12px; background: #0f172a;
+  }
+  #cmdHead { display: flex; justify-content: space-between; gap: 8px; color: #94a3b8; font-size: 12px; }
+  #cmdCount { font-variant-numeric: tabular-nums; }
+  #cmdText {
+    display: block; margin-top: 4px; color: #7dd3fc; white-space: pre;
+    font: 600 16px ui-monospace, SFMono-Regular, Consolas, monospace;
+  }
+  #modeRow {
+    display: flex; gap: 6px; margin: 0 0 16px; padding: 4px;
+    border: 1px solid #24324a; border-radius: 12px; background: #111c30;
+  }
+  .mode { flex: 1; height: 38px; border-radius: 9px; background: transparent; color: #94a3b8; font-weight: 600; }
+  .mode.active { background: #1d4ed8; color: #fff; }
+  #pad {
+    display: grid; grid-template-columns: repeat(3, 1fr); grid-template-rows: repeat(3, 84px);
+    gap: 10px; touch-action: none;
+  }
+  .dir { border: 1px solid #334155; border-radius: 18px; background: #17243a; color: #e2e8f0; font-size: 30px; }
+  .dir.active { background: #0ea5e9; border-color: #7dd3fc; color: #082f49; transform: translateY(1px); }
+  #up { grid-area: 1/2; } #left { grid-area: 2/1; } #right { grid-area: 2/3; } #down { grid-area: 3/2; }
+  #stop {
+    grid-area: 2/2; border: 1px solid #7f1d1d; border-radius: 18px;
+    background: #3b1720; color: #fca5a5; font-size: 22px;
+  }
+  #stop:active { background: #dc2626; color: #fff; }
+  #joystick { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 4px 0 0; touch-action: none; }
+  #joyBase {
+    position: relative; width: 220px; height: 220px; border-radius: 50%;
+    border: 2px solid #334155; touch-action: none;
+    background: radial-gradient(circle at 50% 45%, #1b2b45, #101a2c);
+  }
+  #joyKnob {
+    position: absolute; left: 50%; top: 50%; width: 84px; height: 84px; margin: -42px 0 0 -42px;
+    border-radius: 50%; border: 2px solid #bae6fd; pointer-events: none;
+    background: linear-gradient(145deg, #38bdf8, #0ea5e9);
+    box-shadow: 0 8px 22px rgba(14, 165, 233, .35);
+  }
+  .joyHint { margin: 0; color: #94a3b8; font-size: 13px; text-align: center; }
+  .hint { color: #94a3b8; font-size: 13px; line-height: 1.6; margin: 18px 0 0; }
+  #error {
+    margin: 14px 0 0; padding: 10px 12px; border: 1px solid #7f1d1d; border-radius: 10px;
+    background: #451a1a; color: #fecaca; font-size: 13px; line-height: 1.5; white-space: pre-wrap;
+  }
+  [hidden] { display: none !important; }
+  @media (max-width: 380px) { #pad { grid-template-rows: repeat(3, 72px); } }
+</style>
+</head>
+<body>
+<main>
+  <h1>TC377 蓝牙遥控</h1>
+  <div class="row">
+    <button id="connect" type="button">连接蓝牙</button>
+    <span id="status" aria-live="polite">未连接</span>
+  </div>
+  <label id="speedRow">速度
+    <input id="speed" type="range" min="20" max="100" step="5" value="50">
+    <span id="speedValue">50%</span>
+  </label>
+  <div id="modeRow" role="group" aria-label="控制方式">
+    <button class="mode active" id="modeButtons" type="button">按键</button>
+    <button class="mode" id="modeJoystick" type="button">摇杆</button>
+  </div>
+  <div id="cmdBox">
+    <div id="cmdHead"><span>蓝牙串口发送内容</span><span id="cmdCount">已发送 0 条</span></div>
+    <code id="cmdText">未连接</code>
+  </div>
+  <div id="pad" aria-label="方向控制">
+    <button class="dir" id="up" data-dir="up" type="button" aria-label="前进">▲</button>
+    <button class="dir" id="left" data-dir="left" type="button" aria-label="左转">◀</button>
+    <button id="stop" type="button" aria-label="停止">■</button>
+    <button class="dir" id="right" data-dir="right" type="button" aria-label="右转">▶</button>
+    <button class="dir" id="down" data-dir="down" type="button" aria-label="后退">▼</button>
+  </div>
+  <div id="joystick" hidden>
+    <div id="joyBase" aria-label="拖动方向摇杆">
+      <div id="joyKnob"></div>
+    </div>
+    <p class="joyHint">拖动摇杆控制方向和速度，松手自动回中停车</p>
+  </div>
+  <p class="hint">按住方向键移动，松开即停。电脑也支持 W / A / S / D 和方向键。切到后台、窗口失焦或蓝牙断开后，固件会在约 0.5 秒内自动停车。</p>
+  <p id="error" hidden></p>
+</main>
+<script>
+(() => {
+  'use strict';
+
+  const SERVICE = '0000fff0-0000-1000-8000-00805f9b34fb'; // CH9141 透传服务
+  const WRITE_CHAR = '0000fff2-0000-1000-8000-00805f9b34fb'; // 主机 -> 串口（只写）
+  const STEER_SIGN = 1; // 实车左右相反时改成 -1
+  const INTERVAL_MS = 80; // 必须小于固件 500 ms 超时
+  const encoder = new TextEncoder();
+
+  const connectBtn = document.getElementById('connect');
+  const statusEl = document.getElementById('status');
+  const errorEl = document.getElementById('error');
+  const speedEl = document.getElementById('speed');
+  const speedValueEl = document.getElementById('speedValue');
+  const cmdTextEl = document.getElementById('cmdText');
+  const cmdCountEl = document.getElementById('cmdCount');
+  const padEl = document.getElementById('pad');
+  const joystickEl = document.getElementById('joystick');
+  const joyBase = document.getElementById('joyBase');
+  const joyKnob = document.getElementById('joyKnob');
+  const modeButtonsBtn = document.getElementById('modeButtons');
+  const modeJoystickBtn = document.getElementById('modeJoystick');
+  const dirButtons = [...document.querySelectorAll('[data-dir]')];
+
+  let device = null;
+  let tx = null;
+  let writing = false;
+  let txCount = 0;
+  let inputMode = 'buttons';
+  let joyPointerId = null;
+  const joy = { x: 0, y: 0 };
+  const pointers = new Set();
+  const keys = new Set();
+
+  function status(text, ok = false) {
+    statusEl.textContent = text;
+    statusEl.classList.toggle('ok', ok);
+  }
+  function error(text) {
+    errorEl.hidden = !text;
+    errorEl.textContent = text || '';
+  }
+  function stopAll() {
+    pointers.clear();
+    keys.clear();
+    resetJoystick();
+    refreshButtons();
+    send();
+  }
+  function held(dir) {
+    return pointers.has(dir) || keys.has(dir);
+  }
+  function refreshButtons() {
+    for (const button of dirButtons)
+      button.classList.toggle('active', held(button.dataset.dir));
+  }
+  function refreshSpeed() {
+    speedValueEl.textContent = speedEl.value + '%';
+  }
+  function resetJoystick() {
+    joyPointerId = null;
+    joy.x = 0;
+    joy.y = 0;
+    joyKnob.style.transform = 'translate(0px, 0px)';
+  }
+  function updateJoystick(e) {
+    const rect = joyBase.getBoundingClientRect();
+    const dx = e.clientX - rect.left - rect.width / 2;
+    const dy = e.clientY - rect.top - rect.height / 2;
+    const maxRadius = rect.width / 2 - joyKnob.offsetWidth / 2;
+    const dist = Math.hypot(dx, dy);
+    const limited = Math.min(1, dist / maxRadius);
+    const strength = limited < 0.15 ? 0 : (limited - 0.15) / 0.85;
+    const ux = dist ? dx / dist : 0;
+    const uy = dist ? dy / dist : 0;
+    joy.x = ux * strength;
+    joy.y = uy * strength;
+    joyKnob.style.transform = 'translate(' + ux * limited * maxRadius + 'px, ' + uy * limited * maxRadius + 'px)';
+  }
+  function setMode(mode) {
+    inputMode = mode;
+    pointers.clear();
+    keys.clear();
+    resetJoystick();
+    refreshButtons();
+    padEl.hidden = mode !== 'buttons';
+    joystickEl.hidden = mode !== 'joystick';
+    modeButtonsBtn.classList.toggle('active', mode === 'buttons');
+    modeJoystickBtn.classList.toggle('active', mode === 'joystick');
+    send();
+  }
+  async function send() {
+    if (!tx || writing) return;
+    writing = true;
+    const speed = Number(speedEl.value);
+    const usingJoystick = inputMode === 'joystick' && joyPointerId !== null;
+    const steer = usingJoystick
+      ? Math.round(joy.x * 100) * STEER_SIGN
+      : ((held('right') ? 100 : 0) - (held('left') ? 100 : 0)) * STEER_SIGN;
+    const throttle = usingJoystick
+      ? Math.round(-joy.y * speed)
+      : (held('up') ? speed : 0) - (held('down') ? speed : 0);
+    const text = steer + ',' + throttle + '\n';
+    const data = encoder.encode(text);
+    try {
+      if (tx.writeValueWithoutResponse && tx.properties.writeWithoutResponse)
+        await tx.writeValueWithoutResponse(data);
+      else
+        await tx.writeValue(data);
+      cmdTextEl.textContent = text.replace('\n', '\\n');
+      cmdCountEl.textContent = '已发送 ' + (++txCount) + ' 条';
+    } catch (e) {
+      error('发送失败：' + e.message);
+    } finally {
+      writing = false;
+    }
+  }
+
+  connectBtn.addEventListener('click', async () => {
+    if (device && device.gatt.connected) {
+      device.gatt.disconnect();
+      return;
+    }
+    if (!navigator.bluetooth) {
+      error('当前浏览器不支持 Web Bluetooth。\nWindows / macOS 用 Chrome 或 Edge，Android 用 Chrome，iOS 用 Bluefy；页面必须通过 HTTPS 或 localhost 打开。');
+      return;
+    }
+    connectBtn.disabled = true;
+    error('');
+    status('选择蓝牙设备...');
+    try {
+      device = await navigator.bluetooth.requestDevice({
+        acceptAllDevices: true,
+        optionalServices: [SERVICE]
+      });
+      device.addEventListener('gattserverdisconnected', () => {
+        tx = null;
+        pointers.clear();
+        keys.clear();
+        refreshButtons();
+        connectBtn.textContent = '连接蓝牙';
+        status('已断开');
+        cmdTextEl.textContent = '未连接';
+      });
+      status('连接中...');
+      const server = await device.gatt.connect();
+      const service = await server.getPrimaryService(SERVICE);
+      tx = await service.getCharacteristic(WRITE_CHAR);
+      connectBtn.textContent = '断开';
+      status('已连接：' + (device.name || 'CH9141'), true);
+      txCount = 0;
+      cmdCountEl.textContent = '已发送 0 条';
+      cmdTextEl.textContent = '等待发送...';
+      send();
+    } catch (e) {
+      tx = null;
+      if (device && device.gatt.connected) device.gatt.disconnect();
+      status('未连接');
+      cmdTextEl.textContent = '未连接';
+      if (e && e.name !== 'NotFoundError') error('连接失败：' + e.message);
+    } finally {
+      connectBtn.disabled = false;
+    }
+  });
+
+  for (const button of dirButtons) {
+    const dir = button.dataset.dir;
+    button.addEventListener('pointerdown', e => {
+      e.preventDefault();
+      try { button.setPointerCapture(e.pointerId); } catch (_) {}
+      pointers.add(dir);
+      refreshButtons();
+      send();
+    });
+    const release = () => {
+      if (!pointers.delete(dir)) return;
+      refreshButtons();
+      send();
+    };
+    button.addEventListener('pointerup', release);
+    button.addEventListener('pointercancel', release);
+    button.addEventListener('lostpointercapture', release);
+  }
+
+  document.getElementById('stop').addEventListener('pointerdown', e => {
+    e.preventDefault();
+    stopAll();
+  });
+  padEl.addEventListener('contextmenu', e => e.preventDefault());
+  joystickEl.addEventListener('contextmenu', e => e.preventDefault());
+  modeButtonsBtn.addEventListener('click', () => setMode('buttons'));
+  modeJoystickBtn.addEventListener('click', () => setMode('joystick'));
+
+  joyBase.addEventListener('pointerdown', e => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    e.preventDefault();
+    try { joyBase.setPointerCapture(e.pointerId); } catch (_) {}
+    joyPointerId = e.pointerId;
+    updateJoystick(e);
+    send();
+  });
+  joyBase.addEventListener('pointermove', e => {
+    if (e.pointerId !== joyPointerId) return;
+    e.preventDefault();
+    updateJoystick(e);
+    send();
+  });
+  function releaseJoystick(e) {
+    if (e.pointerId !== joyPointerId) return;
+    resetJoystick();
+    send();
+  }
+  joyBase.addEventListener('pointerup', releaseJoystick);
+  joyBase.addEventListener('pointercancel', releaseJoystick);
+  joyBase.addEventListener('lostpointercapture', releaseJoystick);
+
+  const codeKeyMap = {
+    ArrowUp: 'up', KeyW: 'up',
+    ArrowDown: 'down', KeyS: 'down',
+    ArrowLeft: 'left', KeyA: 'left',
+    ArrowRight: 'right', KeyD: 'right'
+  };
+  const charKeyMap = {
+    arrowup: 'up', w: 'up',
+    arrowdown: 'down', s: 'down',
+    arrowleft: 'left', a: 'left',
+    arrowright: 'right', d: 'right'
+  };
+  function keyDirection(e) {
+    if (e.ctrlKey || e.altKey || e.metaKey) return '';
+    return codeKeyMap[e.code] || charKeyMap[String(e.key).toLowerCase()] || '';
+  }
+  addEventListener('keydown', e => {
+    const dir = keyDirection(e);
+    if (!dir) return;
+    e.preventDefault();
+    if (!keys.has(dir)) {
+      keys.add(dir);
+      refreshButtons();
+      send();
+    }
+  });
+  addEventListener('keyup', e => {
+    const dir = keyDirection(e);
+    if (!dir) return;
+    e.preventDefault();
+    keys.delete(dir);
+    refreshButtons();
+    send();
+  });
+
+  speedEl.addEventListener('input', () => { refreshSpeed(); send(); });
+  addEventListener('blur', stopAll);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) stopAll(); });
+  setInterval(send, INTERVAL_MS);
+  refreshSpeed();
+})();
+</script>
+</body>
+</html>
