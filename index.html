@@ -90,8 +90,8 @@
     <span id="status" aria-live="polite">未连接</span>
   </div>
   <label id="speedRow">速度
-    <input id="speed" type="range" min="20" max="100" step="5" value="50">
-    <span id="speedValue">50%</span>
+    <input id="speed" type="range" min="20" max="100" step="5" value="30">
+    <span id="speedValue">30%</span>
   </label>
   <div id="modeRow" role="group" aria-label="控制方式">
     <button class="mode active" id="modeButtons" type="button">按键</button>
@@ -114,7 +114,7 @@
     </div>
     <p class="joyHint">拖动摇杆控制方向和速度，松手自动回中停车</p>
   </div>
-  <p class="hint">按住方向键移动，松开即停。电脑也支持 W / A / S / D 和方向键。切到后台、窗口失焦或蓝牙断开后，固件会在约 0.5 秒内自动停车。</p>
+  <p class="hint">按住方向键移动，松开即停；起步会自动缓加速。电脑也支持 W / A / S / D 和方向键。切到后台、窗口失焦或蓝牙断开后，固件会在约 0.5 秒内自动停车。</p>
   <p id="error" hidden></p>
 </main>
 <script>
@@ -123,8 +123,10 @@
 
   const SERVICE = '0000fff0-0000-1000-8000-00805f9b34fb'; // CH9141 透传服务
   const WRITE_CHAR = '0000fff2-0000-1000-8000-00805f9b34fb'; // 主机 -> 串口（只写）
-  const STEER_SIGN = 1; // 实车左右相反时改成 -1
-  const INTERVAL_MS = 80; // 必须小于固件 500 ms 超时
+  const STEER_SIGN = -1; // 本车 Servo_Set 正值向左，所以网页右转取 -1
+  const INTERVAL_MS = 80; // 12.5 Hz，必须小于固件 500 ms 超时
+  const THROTTLE_STEP = 3; // 每 80 ms 最多增加 3%，从 0 到 30% 约 0.8 秒
+  const BRAKE_STEP = 12;   // 松油门或反向时更快回落
   const encoder = new TextEncoder();
 
   const connectBtn = document.getElementById('connect');
@@ -145,6 +147,8 @@
   let device = null;
   let tx = null;
   let writing = false;
+  let pending = false;
+  let throttleOut = 0;
   let txCount = 0;
   let inputMode = 'buttons';
   let joyPointerId = null;
@@ -163,6 +167,7 @@
   function stopAll() {
     pointers.clear();
     keys.clear();
+    throttleOut = 0;
     resetJoystick();
     refreshButtons();
     send();
@@ -201,6 +206,7 @@
     inputMode = mode;
     pointers.clear();
     keys.clear();
+    throttleOut = 0;
     resetJoystick();
     refreshButtons();
     padEl.hidden = mode !== 'buttons';
@@ -209,18 +215,43 @@
     modeJoystickBtn.classList.toggle('active', mode === 'joystick');
     send();
   }
-  async function send() {
-    if (!tx || writing) return;
-    writing = true;
+  function throttleTarget() {
     const speed = Number(speedEl.value);
+    if (inputMode === 'joystick' && joyPointerId !== null)
+      return Math.round(-joy.y * speed);
+    return (held('up') ? speed : 0) - (held('down') ? speed : 0);
+  }
+  function updateThrottle() {
+    const target = throttleTarget();
+    if (target === 0) {
+      throttleOut = 0;
+      return;
+    }
+    if (throttleOut !== 0 && Math.sign(target) !== Math.sign(throttleOut)) {
+      throttleOut += Math.sign(throttleOut) * Math.min(BRAKE_STEP, Math.abs(throttleOut));
+      return;
+    }
+    const diff = target - throttleOut;
+    const step = Math.abs(target) < Math.abs(throttleOut) ? BRAKE_STEP : THROTTLE_STEP;
+    if (Math.abs(diff) <= step)
+      throttleOut = target;
+    else
+      throttleOut += Math.sign(diff) * step;
+  }
+  async function send() {
+    if (!tx) return;
+    if (writing) {
+      pending = true;
+      return;
+    }
+    writing = true;
+    pending = false;
     const usingJoystick = inputMode === 'joystick' && joyPointerId !== null;
     const steer = usingJoystick
       ? Math.round(joy.x * 100) * STEER_SIGN
       : ((held('right') ? 100 : 0) - (held('left') ? 100 : 0)) * STEER_SIGN;
-    const throttle = usingJoystick
-      ? Math.round(-joy.y * speed)
-      : (held('up') ? speed : 0) - (held('down') ? speed : 0);
-    const text = steer + ',' + throttle + '\n';
+    if (throttleTarget() === 0) throttleOut = 0;
+    const text = steer + ',' + throttleOut + '\n';
     const data = encoder.encode(text);
     try {
       if (tx.writeValueWithoutResponse && tx.properties.writeWithoutResponse)
@@ -233,6 +264,7 @@
       error('发送失败：' + e.message);
     } finally {
       writing = false;
+      if (pending && tx) send();
     }
   }
 
@@ -255,6 +287,8 @@
       });
       device.addEventListener('gattserverdisconnected', () => {
         tx = null;
+        pending = false;
+        throttleOut = 0;
         pointers.clear();
         keys.clear();
         refreshButtons();
@@ -266,6 +300,8 @@
       const server = await device.gatt.connect();
       const service = await server.getPrimaryService(SERVICE);
       tx = await service.getCharacteristic(WRITE_CHAR);
+      pending = false;
+      throttleOut = 0;
       connectBtn.textContent = '断开';
       status('已连接：' + (device.name || 'CH9141'), true);
       txCount = 0;
@@ -372,7 +408,7 @@
   speedEl.addEventListener('input', () => { refreshSpeed(); send(); });
   addEventListener('blur', stopAll);
   document.addEventListener('visibilitychange', () => { if (document.hidden) stopAll(); });
-  setInterval(send, INTERVAL_MS);
+  setInterval(() => { updateThrottle(); send(); }, INTERVAL_MS);
   refreshSpeed();
 })();
 </script>
