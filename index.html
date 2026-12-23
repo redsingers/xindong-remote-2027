@@ -158,6 +158,7 @@
   let padActive = false;
   let padBlocked = document.hidden;
   let padLatch = false;
+  let padWasActive = false;
   let padX = 0;
   let padY = 0;
   const pointers = new Set();
@@ -175,6 +176,7 @@
     pointers.clear();
     keys.clear();
     padActive = false;
+    padWasActive = false;
     padLatch = true;
     padX = 0;
     padY = 0;
@@ -241,8 +243,14 @@
       : null;
     if (!pad) {
       padActive = false;
+      padWasActive = false;
       padX = 0;
       padY = 0;
+      if (joyPointerId === null) {
+        joy.x = 0;
+        joy.y = 0;
+        joyKnob.style.transform = 'translate(0px, 0px)';
+      }
       const text = '手柄：未检测到（先按一下手柄任意键唤醒）';
       if (padInfoEl.textContent !== text) padInfoEl.textContent = text;
       return;
@@ -264,6 +272,19 @@
     padX = x;
     padY = y;
     padActive = !padBlocked && (x !== 0 || y !== 0);
+    const justActivated = padActive && !padWasActive;
+    padWasActive = padActive;
+    if (justActivated && inputMode !== 'joystick') setMode('joystick');
+    if (joyPointerId === null) {
+      if (padActive) {
+        const radius = joyBase.getBoundingClientRect().width / 2 - joyKnob.offsetWidth / 2;
+        joyKnob.style.transform = 'translate(' + padX * radius + 'px, ' + padY * radius + 'px)';
+      } else {
+        joy.x = 0;
+        joy.y = 0;
+        joyKnob.style.transform = 'translate(0px, 0px)';
+      }
+    }
     const label = '手柄：' + pad.id.split(' (')[0] +
       (padActive ? '（控制中）' : (padBlocked ? '（窗口未激活）' : '（已连接，推左摇杆或十字键）'));
     if (padInfoEl.textContent !== label) padInfoEl.textContent = label;
@@ -443,6 +464,11 @@
     if (document.hidden) stopAll();
   });
   setInterval(() => { pollGamepad(); send(); }, INTERVAL_MS);
+  function gamepadFrame() {
+    pollGamepad();
+    requestAnimationFrame(gamepadFrame);
+  }
+  if (typeof requestAnimationFrame === 'function') requestAnimationFrame(gamepadFrame);
   pollGamepad();
   refreshSpeed();
 })();
