@@ -125,6 +125,7 @@
   const WRITE_CHAR = '0000fff2-0000-1000-8000-00805f9b34fb'; // 主机 -> 串口（只写）
   const STEER_SIGN = -1; // 本车 Servo_Set 正值向左，所以网页右转取 -1
   const INTERVAL_MS = 80; // 12.5 Hz，必须小于固件 500 ms 超时
+  const KEEPALIVE_MS = 200; // 指令不变时每 200 ms 重发一次保活，仍小于固件 500 ms 超时
   const THROTTLE_STEP = 3; // 每 80 ms 最多增加 3%，从 0 到 30% 约 0.8 秒
   const BRAKE_STEP = 12;   // 松油门或反向时更快回落
   const encoder = new TextEncoder();
@@ -149,6 +150,8 @@
   let writing = false;
   let pending = false;
   let throttleOut = 0;
+  let lastSentText = '';
+  let lastSentAt = 0;
   let txCount = 0;
   let inputMode = 'buttons';
   let joyPointerId = null;
@@ -248,7 +251,6 @@
       pending = true;
       return;
     }
-    writing = true;
     pending = false;
     const usingJoystick = inputMode === 'joystick' && joyPointerId !== null;
     const steer = usingJoystick
@@ -258,12 +260,16 @@
     if (usingJoystick) throttleOut = target;
     else if (target === 0) throttleOut = 0;
     const text = steer + ',' + throttleOut + '\n';
+    if (text === lastSentText && Date.now() - lastSentAt < KEEPALIVE_MS) return;
+    writing = true;
     const data = encoder.encode(text);
     try {
-      if (tx.writeValueWithoutResponse && tx.properties.writeWithoutResponse)
-        await tx.writeValueWithoutResponse(data);
+      if (tx.writeValueWithResponse)
+        await tx.writeValueWithResponse(data);
       else
         await tx.writeValue(data);
+      lastSentText = text;
+      lastSentAt = Date.now();
       cmdTextEl.textContent = text.replace('\n', '\\n');
       cmdCountEl.textContent = '已发送 ' + (++txCount) + ' 条';
     } catch (e) {
@@ -295,6 +301,8 @@
         tx = null;
         pending = false;
         throttleOut = 0;
+        lastSentText = '';
+        lastSentAt = 0;
         pointers.clear();
         keys.clear();
         refreshButtons();
@@ -308,6 +316,8 @@
       tx = await service.getCharacteristic(WRITE_CHAR);
       pending = false;
       throttleOut = 0;
+      lastSentText = '';
+      lastSentAt = 0;
       connectBtn.textContent = '断开';
       status('已连接：' + (device.name || 'CH9141'), true);
       txCount = 0;
