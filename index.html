@@ -114,7 +114,7 @@
     </div>
     <p class="joyHint">拖动摇杆控制方向和速度，松手自动回中停车</p>
   </div>
-  <p class="hint">按住方向键移动，松开即停；起步会自动缓加速。电脑也支持 W / A / S / D 和方向键。切到后台、窗口失焦或蓝牙断开后，固件会在约 0.5 秒内自动停车。</p>
+  <p class="hint">按住方向键移动，松开即停；按键起步会自动缓加速，摇杆直接响应。电脑也支持 W / A / S / D 和方向键。切到后台、窗口失焦或蓝牙断开后，固件会在约 0.5 秒内自动停车。</p>
   <p id="error" hidden></p>
 </main>
 <script>
@@ -223,6 +223,10 @@
   }
   function updateThrottle() {
     const target = throttleTarget();
+    if (inputMode === 'joystick' && joyPointerId !== null) {
+      throttleOut = target;
+      return;
+    }
     if (target === 0) {
       throttleOut = 0;
       return;
@@ -250,7 +254,9 @@
     const steer = usingJoystick
       ? Math.round(joy.x * 100) * STEER_SIGN
       : ((held('right') ? 100 : 0) - (held('left') ? 100 : 0)) * STEER_SIGN;
-    if (throttleTarget() === 0) throttleOut = 0;
+    const target = throttleTarget();
+    if (usingJoystick) throttleOut = target;
+    else if (target === 0) throttleOut = 0;
     const text = steer + ',' + throttleOut + '\n';
     const data = encoder.encode(text);
     try {
@@ -359,7 +365,6 @@
     if (e.pointerId !== joyPointerId) return;
     e.preventDefault();
     updateJoystick(e);
-    send();
   });
   function releaseJoystick(e) {
     if (e.pointerId !== joyPointerId) return;
