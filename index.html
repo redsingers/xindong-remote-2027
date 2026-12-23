@@ -90,8 +90,8 @@
     <span id="status" aria-live="polite">未连接</span>
   </div>
   <label id="speedRow">速度
-    <input id="speed" type="range" min="20" max="100" step="5" value="30">
-    <span id="speedValue">30%</span>
+    <input id="speed" type="range" min="5" max="10" step="1" value="10">
+    <span id="speedValue">10%</span>
   </label>
   <div id="modeRow" role="group" aria-label="控制方式">
     <button class="mode active" id="modeButtons" type="button">按键</button>
@@ -114,7 +114,7 @@
     </div>
     <p class="joyHint">拖动摇杆控制方向和速度，松手自动回中停车</p>
   </div>
-  <p class="hint">按住方向键移动，松开即停；按键起步会自动缓加速，摇杆直接响应。电脑也支持 W / A / S / D 和方向键。切到后台、窗口失焦或蓝牙断开后，固件会在约 0.5 秒内自动停车。</p>
+  <p class="hint">按住方向键移动，松开即停。电脑也支持 W / A / S / D 和方向键。切到后台、窗口失焦或蓝牙断开后，固件会在约 0.5 秒内自动停车。</p>
   <p id="error" hidden></p>
 </main>
 <script>
@@ -126,8 +126,6 @@
   const STEER_SIGN = -1; // 本车 Servo_Set 正值向左，所以网页右转取 -1
   const INTERVAL_MS = 80; // 12.5 Hz，必须小于固件 500 ms 超时
   const KEEPALIVE_MS = 200; // 指令不变时每 200 ms 重发一次保活，仍小于固件 500 ms 超时
-  const THROTTLE_STEP = 3; // 每 80 ms 最多增加 3%，从 0 到 30% 约 0.8 秒
-  const BRAKE_STEP = 12;   // 松油门或反向时更快回落
   const encoder = new TextEncoder();
 
   const connectBtn = document.getElementById('connect');
@@ -149,7 +147,6 @@
   let tx = null;
   let writing = false;
   let pending = false;
-  let throttleOut = 0;
   let lastSentText = '';
   let lastSentAt = 0;
   let txCount = 0;
@@ -170,7 +167,6 @@
   function stopAll() {
     pointers.clear();
     keys.clear();
-    throttleOut = 0;
     resetJoystick();
     refreshButtons();
     send();
@@ -209,7 +205,6 @@
     inputMode = mode;
     pointers.clear();
     keys.clear();
-    throttleOut = 0;
     resetJoystick();
     refreshButtons();
     padEl.hidden = mode !== 'buttons';
@@ -224,27 +219,6 @@
       return Math.round(-joy.y * speed);
     return (held('up') ? speed : 0) - (held('down') ? speed : 0);
   }
-  function updateThrottle() {
-    const target = throttleTarget();
-    if (inputMode === 'joystick' && joyPointerId !== null) {
-      throttleOut = target;
-      return;
-    }
-    if (target === 0) {
-      throttleOut = 0;
-      return;
-    }
-    if (throttleOut !== 0 && Math.sign(target) !== Math.sign(throttleOut)) {
-      throttleOut += Math.sign(throttleOut) * Math.min(BRAKE_STEP, Math.abs(throttleOut));
-      return;
-    }
-    const diff = target - throttleOut;
-    const step = Math.abs(target) < Math.abs(throttleOut) ? BRAKE_STEP : THROTTLE_STEP;
-    if (Math.abs(diff) <= step)
-      throttleOut = target;
-    else
-      throttleOut += Math.sign(diff) * step;
-  }
   async function send() {
     if (!tx) return;
     if (writing) {
@@ -256,10 +230,7 @@
     const steer = usingJoystick
       ? Math.round(joy.x * 100) * STEER_SIGN
       : ((held('right') ? 100 : 0) - (held('left') ? 100 : 0)) * STEER_SIGN;
-    const target = throttleTarget();
-    if (usingJoystick) throttleOut = target;
-    else if (target === 0) throttleOut = 0;
-    const text = steer + ',' + throttleOut + '\n';
+    const text = steer + ',' + throttleTarget() + '\n';
     if (text === lastSentText && Date.now() - lastSentAt < KEEPALIVE_MS) return;
     writing = true;
     const data = encoder.encode(text);
@@ -300,7 +271,6 @@
       device.addEventListener('gattserverdisconnected', () => {
         tx = null;
         pending = false;
-        throttleOut = 0;
         lastSentText = '';
         lastSentAt = 0;
         pointers.clear();
@@ -315,7 +285,6 @@
       const service = await server.getPrimaryService(SERVICE);
       tx = await service.getCharacteristic(WRITE_CHAR);
       pending = false;
-      throttleOut = 0;
       lastSentText = '';
       lastSentAt = 0;
       connectBtn.textContent = '断开';
@@ -423,7 +392,7 @@
   speedEl.addEventListener('input', () => { refreshSpeed(); send(); });
   addEventListener('blur', stopAll);
   document.addEventListener('visibilitychange', () => { if (document.hidden) stopAll(); });
-  setInterval(() => { updateThrottle(); send(); }, INTERVAL_MS);
+  setInterval(send, INTERVAL_MS);
   refreshSpeed();
 })();
 </script>
