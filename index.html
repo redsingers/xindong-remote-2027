@@ -35,7 +35,9 @@
   #curveRow { margin: -6px 0 16px; display: flex; align-items: center; gap: 12px; color: #cbd5e1; font-size: 15px; }
   #curve { flex: 1; accent-color: #a78bfa; }
   #curveValue { width: 58px; text-align: right; font-variant-numeric: tabular-nums; }
-  #curveHint { margin-top: -8px; }
+  #curveHint { margin: -8px 0 14px; }
+  #gateRow { margin: 0 0 16px; display: flex; align-items: center; gap: 12px; color: #cbd5e1; font-size: 15px; }
+  #gate { margin-left: auto; min-width: 100px; height: 36px; padding: 0 10px; border: 1px solid #334155; border-radius: 10px; background: #111c30; color: #e2e8f0; font: inherit; }
   #cmdBox {
     margin: 0 0 16px; padding: 10px 12px; border: 1px solid #334155;
     border-radius: 12px; background: #0f172a;
@@ -70,6 +72,7 @@
     border: 2px solid #334155; touch-action: none;
     background: radial-gradient(circle at 50% 45%, #1b2b45, #101a2c);
   }
+  #joyBase.gate-square { border-radius: 28px; }
   #joyKnob {
     position: absolute; left: 50%; top: 50%; width: 84px; height: 84px; margin: -42px 0 0 -42px;
     border-radius: 50%; border: 2px solid #bae6fd; pointer-events: none;
@@ -102,6 +105,12 @@
     <span id="curveValue">P=0.50</span>
   </label>
   <p id="curveHint" class="hint">P&lt;1：小油门更有力、末端更柔和；P=1 线性；P&gt;1：小油门更轻柔、末端更猛。默认 0.50。</p>
+  <label id="gateRow">摇杆范围
+    <select id="gate" title="方形可在角落同时满油门和满转向；圆形按圆周限制总行程">
+      <option value="square" selected>方形</option>
+      <option value="circle">圆形</option>
+    </select>
+  </label>
   <div id="modeRow" role="group" aria-label="控制方式">
     <button class="mode active" id="modeButtons" type="button">按键</button>
     <button class="mode" id="modeJoystick" type="button">摇杆</button>
@@ -118,7 +127,7 @@
     <button class="dir" id="down" data-dir="down" type="button" aria-label="后退">▼</button>
   </div>
   <div id="joystick" hidden>
-    <div id="joyBase" aria-label="拖动方向摇杆">
+    <div id="joyBase" class="gate-square" aria-label="拖动方向摇杆">
       <div id="joyKnob"></div>
     </div>
     <p class="joyHint">拖动摇杆控制方向和速度，松手自动回中停车</p>
@@ -145,6 +154,7 @@
   const speedValueEl = document.getElementById('speedValue');
   const curveEl = document.getElementById('curve');
   const curveValueEl = document.getElementById('curveValue');
+  const gateEl = document.getElementById('gate');
   const cmdTextEl = document.getElementById('cmdText');
   const cmdCountEl = document.getElementById('cmdCount');
   const padEl = document.getElementById('pad');
@@ -164,7 +174,9 @@
   let lastSentAt = 0;
   let txCount = 0;
   let inputMode = 'buttons';
+  let gateMode = gateEl.value;
   let joyPointerId = null;
+  let lastJoyEvent = null;
   const joy = { x: 0, y: 0 };
   let padActive = false;
   let padBlocked = document.hidden;
@@ -208,17 +220,33 @@
   function refreshCurve() {
     curveValueEl.textContent = 'P=' + Number(curveEl.value).toFixed(2);
   }
+  function refreshGate() {
+    gateMode = gateEl.value;
+    joyBase.classList.toggle('gate-square', gateMode === 'square');
+    joyBase.setAttribute('aria-label', gateMode === 'square' ? '拖动方向摇杆（方形范围）' : '拖动方向摇杆（圆形范围）');
+  }
   function resetJoystick() {
     joyPointerId = null;
+    lastJoyEvent = null;
     joy.x = 0;
     joy.y = 0;
     joyKnob.style.transform = 'translate(0px, 0px)';
   }
   function updateJoystick(e) {
+    lastJoyEvent = e;
     const rect = joyBase.getBoundingClientRect();
     const dx = e.clientX - rect.left - rect.width / 2;
     const dy = e.clientY - rect.top - rect.height / 2;
     const maxRadius = rect.width / 2 - joyKnob.offsetWidth / 2;
+    if (gateMode === 'square') {
+      const nx = Math.max(-1, Math.min(1, dx / maxRadius));
+      const ny = Math.max(-1, Math.min(1, dy / maxRadius));
+      const axisStrength = v => Math.abs(v) < 0.15 ? 0 : Math.sign(v) * (Math.abs(v) - 0.15) / 0.85;
+      joy.x = axisStrength(nx);
+      joy.y = axisStrength(ny);
+      joyKnob.style.transform = 'translate(' + nx * maxRadius + 'px, ' + ny * maxRadius + 'px)';
+      return;
+    }
     const dist = Math.hypot(dx, dy);
     const limited = Math.min(1, dist / maxRadius);
     const strength = limited < 0.15 ? 0 : (limited - 0.15) / 0.85;
@@ -272,10 +300,23 @@
       if (padInfoEl.textContent !== text) padInfoEl.textContent = text;
       return;
     }
-    const deadzone = 0.15;
-    const norm = v => Math.abs(v) < deadzone ? 0 : (v - Math.sign(v) * deadzone) / (1 - deadzone);
-    let x = norm(pad.axes[0] || 0);
-    let y = norm(pad.axes[1] || 0);
+    const rawX = pad.axes[0] || 0;
+    const rawY = pad.axes[1] || 0;
+    let x;
+    let y;
+    if (gateMode === 'square') {
+      const dist = Math.hypot(rawX, rawY);
+      const strength = dist < 0.15 ? 0 : (Math.min(1, dist) - 0.15) / 0.85;
+      const ux = dist ? rawX / dist : 0;
+      const uy = dist ? rawY / dist : 0;
+      const edge = Math.max(Math.abs(ux), Math.abs(uy)) || 1;
+      x = Math.max(-1, Math.min(1, ux / edge * strength));
+      y = Math.max(-1, Math.min(1, uy / edge * strength));
+    } else {
+      const norm = v => Math.abs(v) < 0.15 ? 0 : (v - Math.sign(v) * 0.15) / 0.85;
+      x = norm(rawX);
+      y = norm(rawY);
+    }
     const pressed = i => pad.buttons[i] && pad.buttons[i].pressed;
     if (pressed(14)) x = -1;
     else if (pressed(15)) x = 1;
@@ -475,6 +516,12 @@
 
   speedEl.addEventListener('input', () => { refreshSpeed(); send(); });
   curveEl.addEventListener('input', () => { refreshCurve(); send(); });
+  gateEl.addEventListener('change', () => {
+    refreshGate();
+    if (joyPointerId !== null && lastJoyEvent) updateJoystick(lastJoyEvent);
+    pollGamepad();
+    send();
+  });
   addEventListener('blur', () => { padBlocked = true; stopAll(); });
   addEventListener('focus', () => { padBlocked = false; });
   document.addEventListener('visibilitychange', () => {
@@ -490,6 +537,7 @@
   pollGamepad();
   refreshSpeed();
   refreshCurve();
+  refreshGate();
 })();
 </script>
 </body>
