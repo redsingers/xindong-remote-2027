@@ -32,6 +32,10 @@
   #speedRow { margin: 18px 0; display: flex; align-items: center; gap: 12px; color: #cbd5e1; font-size: 15px; }
   #speed { flex: 1; accent-color: #38bdf8; }
   #speedValue { width: 44px; text-align: right; font-variant-numeric: tabular-nums; }
+  #curveRow { margin: -6px 0 16px; display: flex; align-items: center; gap: 12px; color: #cbd5e1; font-size: 15px; }
+  #curve { flex: 1; accent-color: #a78bfa; }
+  #curveValue { width: 58px; text-align: right; font-variant-numeric: tabular-nums; }
+  #curveHint { margin-top: -8px; }
   #cmdBox {
     margin: 0 0 16px; padding: 10px 12px; border: 1px solid #334155;
     border-radius: 12px; background: #0f172a;
@@ -93,6 +97,11 @@
     <input id="speed" type="range" min="5" max="30" step="1" value="20">
     <span id="speedValue">20%</span>
   </label>
+  <label id="curveRow">油门曲线
+    <input id="curve" type="range" min="0.25" max="2" step="0.05" value="0.5">
+    <span id="curveValue">P=0.50</span>
+  </label>
+  <p id="curveHint" class="hint">P&lt;1：小油门更有力、末端更柔和；P=1 线性；P&gt;1：小油门更轻柔、末端更猛。默认 0.50。</p>
   <div id="modeRow" role="group" aria-label="控制方式">
     <button class="mode active" id="modeButtons" type="button">按键</button>
     <button class="mode" id="modeJoystick" type="button">摇杆</button>
@@ -134,6 +143,8 @@
   const errorEl = document.getElementById('error');
   const speedEl = document.getElementById('speed');
   const speedValueEl = document.getElementById('speedValue');
+  const curveEl = document.getElementById('curve');
+  const curveValueEl = document.getElementById('curveValue');
   const cmdTextEl = document.getElementById('cmdText');
   const cmdCountEl = document.getElementById('cmdCount');
   const padEl = document.getElementById('pad');
@@ -194,6 +205,9 @@
   function refreshSpeed() {
     speedValueEl.textContent = speedEl.value + '%';
   }
+  function refreshCurve() {
+    curveValueEl.textContent = 'P=' + Number(curveEl.value).toFixed(2);
+  }
   function resetJoystick() {
     joyPointerId = null;
     joy.x = 0;
@@ -227,14 +241,17 @@
     send();
   }
   function inputValues() {
-    const speed = Number(speedEl.value);
+    const throttleOut = value => {
+      const magnitude = Math.pow(Math.min(1, Math.abs(value)), Number(curveEl.value));
+      return Math.sign(value) * Math.round(magnitude * Number(speedEl.value));
+    };
     if (inputMode === 'joystick' && joyPointerId !== null)
-      return { steer: Math.round(joy.x * 100) * STEER_SIGN, throttle: Math.round(-joy.y * speed) };
+      return { steer: Math.round(joy.x * 100) * STEER_SIGN, throttle: throttleOut(-joy.y) };
     if (padActive && !padBlocked)
-      return { steer: Math.round(padX * 100) * STEER_SIGN, throttle: Math.round(-padY * speed) };
+      return { steer: Math.round(padX * 100) * STEER_SIGN, throttle: throttleOut(-padY) };
     return {
       steer: ((held('right') ? 100 : 0) - (held('left') ? 100 : 0)) * STEER_SIGN,
-      throttle: (held('up') ? speed : 0) - (held('down') ? speed : 0)
+      throttle: throttleOut((held('up') ? 1 : 0) - (held('down') ? 1 : 0))
     };
   }
   function pollGamepad() {
@@ -457,6 +474,7 @@
   });
 
   speedEl.addEventListener('input', () => { refreshSpeed(); send(); });
+  curveEl.addEventListener('input', () => { refreshCurve(); send(); });
   addEventListener('blur', () => { padBlocked = true; stopAll(); });
   addEventListener('focus', () => { padBlocked = false; });
   document.addEventListener('visibilitychange', () => {
@@ -471,6 +489,7 @@
   if (typeof requestAnimationFrame === 'function') requestAnimationFrame(gamepadFrame);
   pollGamepad();
   refreshSpeed();
+  refreshCurve();
 })();
 </script>
 </body>
